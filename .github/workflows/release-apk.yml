@@ -34,11 +34,40 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          RESTORED=false
           if [ -f debug.keystore.base64 ]; then
-            base64 -di debug.keystore.base64 > debug.keystore
+            if base64 -di debug.keystore.base64 > debug.keystore 2>/dev/null && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+              RESTORED=true
+            fi
           elif [ -n "$KEYSTORE_B64" ]; then
-            printf '%s' "$KEYSTORE_B64" | base64 -di > debug.keystore
-          else
+            if python3 - <<'PY'
+          import base64, os, re, sys
+          raw = os.environ.get("KEYSTORE_B64", "").strip()
+          raw = raw.replace("-", "+").replace("_", "/")
+          cleaned = re.sub(r"[^A-Za-z0-9+/=]", "", raw).rstrip("=")
+          if not cleaned or len(cleaned) % 4 == 1:
+              sys.exit(1)
+          padded = cleaned + ("=" * ((4 - len(cleaned) % 4) % 4))
+          data = base64.b64decode(padded, validate=True)
+          if len(data) < 64:
+              sys.exit(1)
+          with open("debug.keystore", "wb") as f:
+              f.write(data)
+          PY
+            then
+              if keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+                RESTORED=true
+              else
+                echo "WARNING: DEBUG_KEYSTORE_BASE64 decoded but is not a valid Android debug keystore. Falling back to a fresh keystore."
+                rm -f debug.keystore
+              fi
+            else
+              echo "WARNING: DEBUG_KEYSTORE_BASE64 is not valid Base64 (possibly truncated or mis-copied). Falling back to a fresh keystore."
+              rm -f debug.keystore
+            fi
+          fi
+
+          if [ "$RESTORED" != "true" ]; then
             keytool -genkeypair -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
@@ -51,14 +80,20 @@ jobs:
           GOOGLE_SERVICE_JSON: ${{ secrets.GOOGLE_SERVICE_JSON }}
         run: |
           if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            elif [ -n "$GOOGLE_SERVICE_JSON" ]; then
-              printf '%s' "$GOOGLE_SERVICE_JSON" > app/google-services.json
-            else
-              echo "ERROR: app/google-services.json tidak ditemukan di repo. Tambahkan secret GOOGLE_SERVICES_JSON di Settings -> Secrets and variables -> Actions."
-              exit 1
-            fi
+            python3 - <<'PY'
+          import json, os, sys
+          raw = (os.environ.get("GOOGLE_SERVICES_JSON") or os.environ.get("GOOGLE_SERVICE_JSON") or "").strip().lstrip("\ufeff")
+          if not raw:
+              print("ERROR: Secret GOOGLE_SERVICE_JSON / GOOGLE_SERVICES_JSON kosong atau belum dibuat di GitHub Secrets.")
+              sys.exit(1)
+          try:
+              parsed = json.loads(raw)
+          except Exception as e:
+              print(f"ERROR: Isi secret GOOGLE_SERVICE_JSON bukan JSON yang valid ({e}). Pastikan seluruh isi file app/google-services.json disalin lengkap dari { sampai }.")
+              sys.exit(1)
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(parsed, f, indent=2)
+          PY
           fi
 
       - name: Build Debug APK
