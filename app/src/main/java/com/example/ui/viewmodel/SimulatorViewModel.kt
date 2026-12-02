@@ -6,15 +6,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.city.JakartaCityMap
 import com.example.data.model.ActiveOrder
+import com.example.data.model.CameraMode
 import com.example.data.model.CityLandmarkType
 import com.example.data.model.CityNode
 import com.example.data.model.DriverProfile
 import com.example.data.model.DrivingControlMode
 import com.example.data.model.FleetVehicle
+import com.example.data.model.GearMode
 import com.example.data.model.HeadlightColor
 import com.example.data.model.RainDrop
 import com.example.data.model.RimStyle
 import com.example.data.model.RoofAccessory
+import com.example.data.model.SteeringMode
 import com.example.data.model.TimePhase
 import com.example.data.model.TrafficCar
 import com.example.data.model.TripPhase
@@ -94,7 +97,22 @@ data class SimWorldState(
     val passengerComfort: Float = 100f,
     val nearSpbuNode: CityNode? = null,
     val lastTripSummary: CompletedTripSummary? = null,
-    val isDrivingActive: Boolean = true
+    val isDrivingActive: Boolean = true,
+    val cameraMode: CameraMode = CameraMode.COCKPIT,
+    val steeringMode: SteeringMode = SteeringMode.WHEEL,
+    val gear: GearMode = GearMode.D,
+    val rpm: Float = 850f,
+    val virtualGearNumber: Int = 1,
+    val headlightsOn: Boolean = false,
+    val highBeamOn: Boolean = false,
+    val wipersOn: Boolean = false,
+    val wiperPhase: Float = 0f,
+    val leftBlinker: Boolean = false,
+    val rightBlinker: Boolean = false,
+    val hazardOn: Boolean = false,
+    val hornPressed: Boolean = false,
+    val soundMuted: Boolean = false,
+    val collisionWarningTimer: Float = 0f
 ) {
     val gameHour: Int get() = ((gameTotalMinutes.toInt() / 60) % 24 + 24) % 24
     val gameMinute: Int get() = (gameTotalMinutes.toInt() % 60 + 60) % 60
@@ -314,10 +332,24 @@ class SimulatorViewModel(
         var argoFare = state.currentArgoFare
         var incomingOffer = state.incomingOffer
         var offerLeft = state.offerSecondsLeft
+        var gear = state.gear
+        var rpm = state.rpm
+        var virtualGear = state.virtualGearNumber
+        var wiperPhase = state.wiperPhase
+        var collisionTimer = (state.collisionWarningTimer - dt).coerceAtLeast(0f)
+
+        val wipersActive = state.wipersOn || nextWeather.rainIntensity > 0f
+        wiperPhase = if (wipersActive) {
+            val sweepRate = 1.6f + nextWeather.rainIntensity * 1.4f
+            (wiperPhase + dt * sweepRate) % 2f
+        } else {
+            (wiperPhase - dt * 2.5f).coerceAtLeast(0f)
+        }
 
         if (state.isDrivingActive) {
             val outOfFuel = fuel <= 0.1f
-            val topSpeed = if (outOfFuel) 22f else vehicle.topSpeedKmh()
+            val baseTop = if (outOfFuel) 22f else vehicle.topSpeedKmh()
+            val topSpeed = if (gear == GearMode.R) 28f else baseTop
 
             // Determine steering and throttle (Manual vs Auto-GPS)
             var steerCmd = state.steeringInput
@@ -325,6 +357,7 @@ class SimulatorViewModel(
             var brakeCmd = state.brakePressed
 
             if (state.controlMode == DrivingControlMode.AUTO_GPS) {
+                gear = GearMode.D
                 val autoTarget = when {
                     route.isNotEmpty() -> route.first()
                     else -> {
@@ -356,27 +389,56 @@ class SimulatorViewModel(
                 }
             }
 
-            // Apply acceleration / braking
-            if (gasCmd) {
-                speedKmh = (speedKmh + vehicle.acceleration() * dt).coerceAtMost(topSpeed)
-            } else if (brakeCmd) {
-                val wetBrakeFactor = nextWeather.gripFactor.coerceAtLeast(0.55f)
-                speedKmh = (speedKmh - 95f * wetBrakeFactor * dt).coerceAtLeast(0f)
-            } else {
-                // Natural rolling drag
-                speedKmh = (speedKmh - 26f * dt).coerceAtLeast(0f)
+            // Apply acceleration / braking per GearMode
+            when (gear) {
+                GearMode.P -> {
+                    speedKmh = (speedKmh - 110f * dt).coerceAtLeast(0f)
+                    rpm = 820f
+                }
+                GearMode.N -> {
+                    speedKmh = (speedKmh - 22f * dt).coerceAtLeast(0f)
+                    val targetRpm = if (gasCmd) 5200f else 850f
+                    rpm += (targetRpm - rpm) * (dt * 6f).coerceIn(0f, 1f)
+                }
+                GearMode.D, GearMode.R -> {
+                    if (gasCmd) {
+                        val accel = if (gear == GearMode.R) vehicle.acceleration() * 0.65f else vehicle.acceleration()
+                        speedKmh = (speedKmh + accel * dt).coerceAtMost(topSpeed)
+                    } else if (brakeCmd) {
+                        val wetBrakeFactor = nextWeather.gripFactor.coerceAtLeast(0.55f)
+                        speedKmh = (speedKmh - 95f * wetBrakeFactor * dt).coerceAtLeast(0f)
+                    } else {
+                        speedKmh = (speedKmh - 24f * dt).coerceAtLeast(0f)
+                    }
+
+                    // 5-speed automatic transmission RPM curve
+                    virtualGear = when {
+                        gear == GearMode.R -> 1
+                        speedKmh < 24f -> 1
+                        speedKmh < 48f -> 2
+                        speedKmh < 78f -> 3
+                        speedKmh < 110f -> 4
+                        else -> 5
+                    }
+                    val gearMin = (virtualGear - 1) * 24f
+                    val gearSpan = 30f
+                    val ratio = ((speedKmh - gearMin) / gearSpan).coerceIn(0.05f, 1f)
+                    val targetRpm = (850f + ratio * 4600f + if (gasCmd) 650f else 0f).coerceIn(820f, 6700f)
+                    rpm += (targetRpm - rpm) * (dt * 7f).coerceIn(0f, 1f)
+                }
             }
 
-            // Turning scaled by handling & weather grip
+            // Turning scaled by handling & weather grip (reverses steering direction in Reverse gear!)
+            val directionSign = if (gear == GearMode.R) -1f else 1f
             if (speedKmh > 1f && kotlin.math.abs(steerCmd) > 0.02f) {
                 val turnSpeedFactor = (speedKmh / 55f).coerceIn(0.35f, 1.3f)
                 val grip = (nextWeather.gripFactor + (vehicle.handlingLevel - 1) * 0.06f).coerceIn(0.55f, 1.15f)
                 val turnRate = 2.25f * vehicle.handlingScore() * grip * turnSpeedFactor
-                heading += steerCmd * turnRate * dt
+                heading += steerCmd * directionSign * turnRate * dt
             }
 
             // Move car in world coordinates (1 km/h ~= 2.1 world px/s for snappy map pacing)
-            val worldPxPerSec = speedKmh * 2.1f
+            val worldPxPerSec = speedKmh * 2.1f * directionSign
             val prevX = carX
             val prevY = carY
             carX = (carX + cos(heading) * worldPxPerSec * dt).coerceIn(110f, JakartaCityMap.WORLD_SIZE - 110f)
@@ -385,6 +447,29 @@ class SimulatorViewModel(
             val movedPx = hypot(carX - prevX, carY - prevY)
             if (movedPx > 0.05f && !outOfFuel) {
                 fuel = (fuel - movedPx * vehicle.fuelDrainRate() * 0.14f).coerceAtLeast(0f)
+            }
+
+            // Live argo fare ticking while passenger is on board
+            if (tripPhase == TripPhase.PICKED_UP && activeOrder != null && movedPx > 0.05f) {
+                val timePhaseNow = TimePhase.fromHour(((nextMinutes.toInt() / 60) % 24 + 24) % 24)
+                val surgeMult = nextWeather.fareMultiplier * timePhaseNow.fareMultiplier
+                val targetEst = (activeOrder.baseFare * surgeMult).roundToLong()
+                argoFare = (argoFare + (movedPx * 18f * surgeMult).roundToLong()).coerceAtMost(targetEst)
+            }
+
+            // AI Traffic collision check
+            if (speedKmh > 12f) {
+                for (tCar in nextTraffic) {
+                    val (tPos, _) = JakartaCityMap.trafficPositionAndAngle(tCar)
+                    if (hypot(tPos.x - carX, tPos.y - carY) < 13.5f) {
+                        speedKmh *= 0.42f
+                        collisionTimer = 1.2f
+                        if (tripPhase == TripPhase.PICKED_UP) {
+                            comfort = (comfort - 6f).coerceAtLeast(50f)
+                        }
+                        break
+                    }
+                }
             }
 
             // Road adherence & passenger comfort
@@ -580,7 +665,12 @@ class SimulatorViewModel(
                 turnInstruction = navInstruction,
                 currentArgoFare = argoFare,
                 passengerComfort = comfort,
-                nearSpbuNode = nearSpbu
+                nearSpbuNode = nearSpbu,
+                gear = gear,
+                rpm = rpm,
+                virtualGearNumber = virtualGear,
+                wiperPhase = wiperPhase,
+                collisionWarningTimer = collisionTimer
             )
         }
     }
@@ -646,6 +736,65 @@ class SimulatorViewModel(
     fun setThrottle(pressed: Boolean) = _world.update { it.copy(throttlePressed = pressed) }
     fun setBrake(pressed: Boolean) = _world.update { it.copy(brakePressed = pressed) }
     fun setSteering(value: Float) = _world.update { it.copy(steeringInput = value.coerceIn(-1f, 1f)) }
+
+    fun cycleCameraMode() {
+        _world.update {
+            val all = CameraMode.entries
+            val next = all[(all.indexOf(it.cameraMode) + 1) % all.size]
+            it.copy(cameraMode = next)
+        }
+    }
+
+    fun cycleSteeringMode() {
+        _world.update {
+            val all = SteeringMode.entries
+            val next = all[(all.indexOf(it.steeringMode) + 1) % all.size]
+            it.copy(steeringMode = next, steeringInput = 0f)
+        }
+    }
+
+    fun setGear(gear: GearMode) {
+        _world.update { it.copy(gear = gear) }
+    }
+
+    fun toggleHeadlights() {
+        _world.update {
+            if (!it.headlightsOn) {
+                it.copy(headlightsOn = true, highBeamOn = false)
+            } else if (!it.highBeamOn) {
+                it.copy(headlightsOn = true, highBeamOn = true)
+            } else {
+                it.copy(headlightsOn = false, highBeamOn = false)
+            }
+        }
+    }
+
+    fun toggleWipers() {
+        _world.update { it.copy(wipersOn = !it.wipersOn) }
+    }
+
+    fun toggleLeftBlinker() {
+        _world.update { it.copy(leftBlinker = !it.leftBlinker, rightBlinker = false, hazardOn = false) }
+    }
+
+    fun toggleRightBlinker() {
+        _world.update { it.copy(rightBlinker = !it.rightBlinker, leftBlinker = false, hazardOn = false) }
+    }
+
+    fun toggleHazard() {
+        _world.update {
+            val next = !it.hazardOn
+            it.copy(hazardOn = next, leftBlinker = false, rightBlinker = false)
+        }
+    }
+
+    fun setHorn(pressed: Boolean) {
+        _world.update { it.copy(hornPressed = pressed) }
+    }
+
+    fun toggleSoundMuted() {
+        _world.update { it.copy(soundMuted = !it.soundMuted) }
+    }
 
     fun toggleControlMode() {
         _world.update {

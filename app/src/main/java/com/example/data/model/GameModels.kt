@@ -280,6 +280,26 @@ enum class DrivingControlMode(val labelId: String) {
     AUTO_GPS("Pandu GPS")
 }
 
+enum class CameraMode(val labelId: String) {
+    COCKPIT("Kabin"),
+    CHASE_CLOSE("Belakang"),
+    HOOD("Kap Mesin"),
+    ORBIT_FAR("Sinematik")
+}
+
+enum class SteeringMode(val labelId: String) {
+    WHEEL("Setir"),
+    BUTTONS("Tombol"),
+    TILT("Tilt HP")
+}
+
+enum class GearMode(val labelId: String) {
+    P("P"),
+    R("R"),
+    N("N"),
+    D("D")
+}
+
 data class TrafficCar(
     val id: Int,
     val fromId: String,
