@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -23,6 +25,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -55,23 +58,53 @@ import com.example.data.model.VehicleSpec
 import com.example.data.repository.TaxiRepository
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOutDriver
+import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.screens.DriveMapScreen
 import com.example.ui.screens.EarningsScreen
 import com.example.ui.screens.GarageScreen
-import com.example.ui.theme.AsphaltElevated
 import com.example.ui.theme.AsphaltSurface
 import com.example.ui.theme.AsphaltVoid
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.viewmodel.ProfileUiState
 import com.example.ui.viewmodel.SimulatorViewModel
+import com.example.update.AppReleaseInfo
+import com.example.update.AppUpdateManager
+import com.example.update.UpdateCheckState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 @Composable
 fun NusaTaksiRoot() {
+    val context = LocalContext.current
+    val appScope = rememberCoroutineScope()
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var bannerDismissed by remember { mutableStateOf(false) }
+
+    val triggerUpdateCheck: (Boolean) -> Unit = remember(appScope) {
+        { showResultDialogIfAvailable ->
+            appScope.launch {
+                updateState = UpdateCheckState.Checking
+                val result = AppUpdateManager.checkForUpdates()
+                updateState = result
+                if (result is UpdateCheckState.UpdateAvailable) {
+                    bannerDismissed = false
+                    if (showResultDialogIfAvailable) {
+                        showUpdateDialog = true
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        triggerUpdateCheck(false)
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -81,15 +114,38 @@ fun NusaTaksiRoot() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
+    val availableRelease = (updateState as? UpdateCheckState.UpdateAvailable)?.release
+    if (showUpdateDialog && availableRelease != null) {
+        AppUpdateDialog(
+            release = availableRelease,
+            onDownloadClick = {
+                AppUpdateManager.openDownloadPage(context, availableRelease)
+            },
+            onDismiss = { showUpdateDialog = false }
+        )
+    }
+
     val user = currentUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        AuthScreen(
+            onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+            updateState = updateState,
+            onCheckUpdates = { triggerUpdateCheck(true) },
+            onOpenUpdateDetails = { showUpdateDialog = true },
+            onDownloadUpdate = { release -> AppUpdateManager.openDownloadPage(context, release) }
+        )
     } else {
         key(user.uid) {
             AuthenticatedSimulatorApp(
                 currentUserId = user.uid,
                 displayName = user.displayName,
-                userEmail = user.email
+                userEmail = user.email,
+                updateState = updateState,
+                bannerDismissed = bannerDismissed,
+                onDismissBanner = { bannerDismissed = true },
+                onCheckUpdates = { triggerUpdateCheck(true) },
+                onOpenUpdateDetails = { showUpdateDialog = true },
+                onDownloadUpdate = { release -> AppUpdateManager.openDownloadPage(context, release) }
             )
         }
     }
@@ -99,7 +155,13 @@ fun NusaTaksiRoot() {
 private fun AuthenticatedSimulatorApp(
     currentUserId: String,
     displayName: String?,
-    userEmail: String?
+    userEmail: String?,
+    updateState: UpdateCheckState,
+    bannerDismissed: Boolean,
+    onDismissBanner: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onOpenUpdateDetails: () -> Unit,
+    onDownloadUpdate: (AppReleaseInfo) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -124,6 +186,7 @@ private fun AuthenticatedSimulatorApp(
     )
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val initError by viewModel.initError.collectAsStateWithLifecycle()
     val fleet by viewModel.fleetState.collectAsStateWithLifecycle()
     val trips by viewModel.tripsState.collectAsStateWithLifecycle()
     val world by viewModel.world.collectAsStateWithLifecycle()
@@ -145,19 +208,47 @@ private fun AuthenticatedSimulatorApp(
     when (val pState = profileState) {
         is ProfileUiState.Loading -> {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    CircularProgressIndicator(color = EmeraldPrimary)
-                    Text(
-                        text = "Menyiapkan armada NusaTaksi...",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White
-                    )
+                if (initError != null) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Gagal Menyiapkan Garasi Cloud",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White
+                        )
+                        Text(
+                            text = initError.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = { viewModel.retryInitialization() }) {
+                                Text("Coba Lagi")
+                            }
+                            OutlinedButton(onClick = { signOutDriver(credentialManager, scope) }) {
+                                Text("Keluar Akun")
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = EmeraldPrimary)
+                        Text(
+                            text = "Menyiapkan armada NusaTaksi...",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }
@@ -203,6 +294,7 @@ private fun AuthenticatedSimulatorApp(
                     vehicleKey = VehicleSpec.LCGC_BRIO.key,
                     unlocked = true
                 )
+            val availableRelease = (updateState as? UpdateCheckState.UpdateAvailable)?.release
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val useRail = maxWidth >= 600.dp
@@ -236,19 +328,40 @@ private fun AuthenticatedSimulatorApp(
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             modifier = Modifier.weight(1f)
                         ) { innerPadding ->
-                            SimulatorTabContent(
-                                selectedTab = selectedTab,
-                                profile = profile,
-                                activeVehicle = activeVehicle,
-                                fleet = fleet,
-                                trips = trips,
-                                world = world,
-                                isSaving = isSaving,
-                                userEmail = userEmail,
-                                viewModel = viewModel,
-                                onSignOut = { signOutDriver(credentialManager, scope) },
-                                modifier = Modifier.padding(innerPadding)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                            ) {
+                                SimulatorTabContent(
+                                    selectedTab = selectedTab,
+                                    profile = profile,
+                                    activeVehicle = activeVehicle,
+                                    fleet = fleet,
+                                    trips = trips,
+                                    world = world,
+                                    isSaving = isSaving,
+                                    userEmail = userEmail,
+                                    updateState = updateState,
+                                    onCheckUpdates = onCheckUpdates,
+                                    onDownloadUpdate = onDownloadUpdate,
+                                    viewModel = viewModel,
+                                    onSignOut = { signOutDriver(credentialManager, scope) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                UpdateAvailableBanner(
+                                    visible = availableRelease != null && !bannerDismissed && selectedTab != 0,
+                                    release = availableRelease,
+                                    onOpenDetails = onOpenUpdateDetails,
+                                    onDownloadClick = { availableRelease?.let(onDownloadUpdate) },
+                                    onDismiss = onDismissBanner,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .statusBarsPadding()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                        .fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 } else {
@@ -279,19 +392,40 @@ private fun AuthenticatedSimulatorApp(
                             }
                         }
                     ) { innerPadding ->
-                        SimulatorTabContent(
-                            selectedTab = selectedTab,
-                            profile = profile,
-                            activeVehicle = activeVehicle,
-                            fleet = fleet,
-                            trips = trips,
-                            world = world,
-                            isSaving = isSaving,
-                            userEmail = userEmail,
-                            viewModel = viewModel,
-                            onSignOut = { signOutDriver(credentialManager, scope) },
-                            modifier = Modifier.padding(innerPadding)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            SimulatorTabContent(
+                                selectedTab = selectedTab,
+                                profile = profile,
+                                activeVehicle = activeVehicle,
+                                fleet = fleet,
+                                trips = trips,
+                                world = world,
+                                isSaving = isSaving,
+                                userEmail = userEmail,
+                                updateState = updateState,
+                                onCheckUpdates = onCheckUpdates,
+                                onDownloadUpdate = onDownloadUpdate,
+                                viewModel = viewModel,
+                                onSignOut = { signOutDriver(credentialManager, scope) },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            UpdateAvailableBanner(
+                                visible = availableRelease != null && !bannerDismissed && selectedTab != 0,
+                                release = availableRelease,
+                                onOpenDetails = onOpenUpdateDetails,
+                                onDownloadClick = { availableRelease?.let(onDownloadUpdate) },
+                                onDismiss = onDismissBanner,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .statusBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
@@ -309,6 +443,9 @@ private fun SimulatorTabContent(
     world: com.example.ui.viewmodel.SimWorldState,
     isSaving: Boolean,
     userEmail: String?,
+    updateState: UpdateCheckState,
+    onCheckUpdates: () -> Unit,
+    onDownloadUpdate: (AppReleaseInfo) -> Unit,
     viewModel: SimulatorViewModel,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -351,6 +488,9 @@ private fun SimulatorTabContent(
             profile = profile,
             userEmail = userEmail,
             trips = trips,
+            updateState = updateState,
+            onCheckUpdates = onCheckUpdates,
+            onDownloadUpdate = onDownloadUpdate,
             onSignOut = onSignOut,
             modifier = modifier
         )

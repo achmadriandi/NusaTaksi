@@ -74,6 +74,14 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android 2>/dev/null | grep -E "^\s*SHA1:" | awk '{print $2}' || true)
+          echo "APK_SHA1=$ACTUAL_SHA1" >> $GITHUB_ENV
+          if [ "$ACTUAL_SHA1" = "33:62:14:A4:A9:B2:06:8A:F3:05:01:C4:C3:02:44:9C:45:B2:E9:3E" ]; then
+            echo "KEYSTORE_MATCH=true" >> $GITHUB_ENV
+          else
+            echo "KEYSTORE_MATCH=false" >> $GITHUB_ENV
+          fi
+
       - name: Restore google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -97,7 +105,10 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: >
+          gradle :app:assembleDebug --no-daemon
+          -PappVersionCode=${{ github.run_number }}
+          -PappVersionName=1.0.${{ github.run_number }}
 
       - name: Copy APK with clean release name
         run: cp app/build/outputs/apk/debug/app-debug.apk "NusaTaksi-v1.0.${{ github.run_number }}.apk"
@@ -114,6 +125,8 @@ jobs:
           tag_name: "v1.0.${{ github.run_number }}"
           name: "NusaTaksi v1.0.${{ github.run_number }}"
           body: |
-            Rilis otomatis aplikasi game simulator taksi online Indonesia **NusaTaksi**.
+            Rilis otomatis aplikasi game simulator taksi online Indonesia **NusaTaksi** (`v1.0.${{ github.run_number }}`).
             Unduh file `.apk` pada bagian **Assets** di bawah, lalu instal di perangkat Android Anda.
+
+            **Info Sertifikat APK:** `${{ env.APK_SHA1 }}` (Cocok dengan Firebase resmi: `${{ env.KEYSTORE_MATCH }}`)
           files: "NusaTaksi-v1.0.${{ github.run_number }}.apk"

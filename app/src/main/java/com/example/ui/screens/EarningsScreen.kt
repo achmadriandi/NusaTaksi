@@ -47,6 +47,7 @@ import com.example.data.model.TimePhase
 import com.example.data.model.TripRecord
 import com.example.data.model.VehicleSpec
 import com.example.data.model.WeatherType
+import com.example.ui.components.AppInfoAndUpdateCard
 import com.example.ui.theme.AmberBeacon
 import com.example.ui.theme.AsphaltCard
 import com.example.ui.theme.AsphaltElevated
@@ -58,12 +59,17 @@ import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.util.formatDistance
 import com.example.ui.util.formatRupiah
+import com.example.update.AppReleaseInfo
+import com.example.update.UpdateCheckState
 
 @Composable
 fun EarningsScreen(
     profile: DriverProfile,
     userEmail: String?,
     trips: List<TripRecord>,
+    updateState: UpdateCheckState = UpdateCheckState.Idle,
+    onCheckUpdates: () -> Unit = {},
+    onDownloadUpdate: (AppReleaseInfo) -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -177,6 +183,14 @@ fun EarningsScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                AppInfoAndUpdateCard(
+                    updateState = updateState,
+                    onCheckUpdates = onCheckUpdates,
+                    onDownloadUpdate = onDownloadUpdate
+                )
             }
 
             item {

@@ -2,6 +2,7 @@ package com.example.ui.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,28 +15,34 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalTaxi
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,9 +57,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
@@ -60,12 +70,20 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import com.example.BuildConfig
 import com.example.R
+import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.theme.AmberBeacon
 import com.example.ui.theme.AsphaltCard
 import com.example.ui.theme.AsphaltVoid
 import com.example.ui.theme.CyanNav
+import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldPrimary
+import com.example.update.AppReleaseInfo
+import com.example.update.AppUpdateManager
+import com.example.update.UpdateCheckState
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -73,11 +91,19 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 fun attemptAutoSignIn(
     context: Context,
@@ -106,7 +132,11 @@ fun attemptAutoSignIn(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(context, request).credential
+            val activity = context.findActivity() ?: context
+            val response = withTimeoutOrNull(4_000L) {
+                credentialManager.getCredential(activity, request)
+            }
+            val cred = response?.credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -114,6 +144,8 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             onUnauthenticated()
         }
@@ -126,12 +158,12 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: (fastSystemReject: Boolean) -> Unit = {}
 ) {
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Konfigurasi Google Sign-In tidak ditemukan.")
+        onAuthError("Konfigurasi Google Sign-In (default_web_client_id) tidak ditemukan di APK ini.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -139,20 +171,33 @@ fun onGoogleSignInClicked(
         .addCredentialOption(signInOption)
         .build()
     scope.launch {
+        val startedAtMs = System.currentTimeMillis()
         try {
-            val activity = context as? Activity
-                ?: throw IllegalStateException("Context bukan Activity.")
+            val activity = context.findActivity()
+                ?: throw IllegalStateException("Activity tidak ditemukan dari Context.")
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Tipe kredensial tidak didukung.")
+                onAuthError("Tipe kredensial Google tidak didukung.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val elapsed = System.currentTimeMillis() - startedAtMs
+            Log.w("Auth", "Google Sign-In cancelled or dismissed after ${elapsed}ms: ${e.message}", e)
+            onAuthCancelled(elapsed < 1_500L)
+        } catch (e: NoCredentialException) {
+            Log.e("Auth", "NoCredentialException during Google Sign-In", e)
+            onAuthError(
+                "Akun Google tidak ditemukan atau sertifikat SHA-1 APK belum terdaftar di Firebase. " +
+                    "Pastikan HP sudah login akun Google di Pengaturan & layanan Google Play aktif."
+            )
+        } catch (e: GetCredentialException) {
+            Log.e("Auth", "GetCredentialException during Google Sign-In: ${e.type}", e)
+            onAuthError("Gagal memuat dialog login Google: ${e.errorMessage ?: e.localizedMessage ?: e.type}")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Gagal masuk dengan Google")
@@ -181,15 +226,25 @@ fun signOutDriver(
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    updateState: UpdateCheckState = UpdateCheckState.Idle,
+    onCheckUpdates: () -> Unit = {},
+    onOpenUpdateDetails: () -> Unit = {},
+    onDownloadUpdate: (AppReleaseInfo) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isAutoChecking by remember { mutableStateOf(true) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var bannerDismissed by remember { mutableStateOf(false) }
+    var copiedSha1 by remember { mutableStateOf(false) }
+
+    val apkSha1 = remember(context) { AppUpdateManager.getApkSigningSha1(context) }
+    val sha1MatchesExpected = apkSha1.equals(AppUpdateManager.EXPECTED_FIREBASE_SHA1, ignoreCase = true)
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -225,12 +280,22 @@ fun AuthScreen(
                     .widthIn(max = 540.dp)
                     .fillMaxWidth()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    // Update available banner (if newer release exists)
+                    val availableRelease = (updateState as? UpdateCheckState.UpdateAvailable)?.release
+                    UpdateAvailableBanner(
+                        visible = availableRelease != null && !bannerDismissed,
+                        release = availableRelease,
+                        onOpenDetails = onOpenUpdateDetails,
+                        onDownloadClick = { availableRelease?.let(onDownloadUpdate) },
+                        onDismiss = { bannerDismissed = true }
+                    )
+
                     // Hero illustration card
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(230.dp)
+                            .height(215.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
                     ) {
@@ -316,6 +381,60 @@ fun AuthScreen(
                         )
                     }
 
+                    if (!sha1MatchesExpected) {
+                        Surface(
+                            color = AmberBeacon.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, AmberBeacon.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Warning,
+                                        contentDescription = null,
+                                        tint = AmberBeacon,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Sertifikat APK Belum Terdaftar di Firebase",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = AmberBeacon,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = "APK ini ditandatangani keystore sementara sehingga login Google akan ditolak oleh Play Services. Gunakan APK dengan keystore resmi atau daftarkan SHA-1 ini di Firebase Console:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.88f)
+                                )
+                                Text(
+                                    text = apkSha1,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = CyanNav
+                                )
+                                TextButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(apkSha1))
+                                        copiedSha1 = true
+                                    },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (copiedSha1) "SHA-1 Disalin" else "Salin SHA-1")
+                                }
+                            }
+                        }
+                    }
+
                     errorMessage?.let { msg ->
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -347,8 +466,15 @@ fun AuthScreen(
                                     errorMessage = msg
                                 },
                                 scope = scope,
-                                onAuthCancelled = {
+                                onAuthCancelled = { fastSystemReject ->
                                     isSigningIn = false
+                                    if (fastSystemReject) {
+                                        errorMessage = if (!sha1MatchesExpected) {
+                                            "Login Google ditolak otomatis karena SHA-1 APK ($apkSha1) belum cocok dengan Firebase."
+                                        } else {
+                                            "Dialog login Google ditutup otomatis oleh sistem. Pastikan akun Google aktif di HP dan Google Play Services diperbarui."
+                                        }
+                                    }
                                 }
                             )
                         },
@@ -389,6 +515,65 @@ fun AuthScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    // Version & Update check footer bar on AuthScreen
+                    Surface(
+                        color = AsphaltCard.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "NusaTaksi v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White
+                                )
+                                val statusLine = when (updateState) {
+                                    is UpdateCheckState.Idle -> "Siap cek pembaruan"
+                                    is UpdateCheckState.Checking -> "Memeriksa pembaruan..."
+                                    is UpdateCheckState.UpdateAvailable -> "Versi baru ${updateState.release.tagName} tersedia!"
+                                    is UpdateCheckState.UpToDate -> "Sudah versi terbaru"
+                                    is UpdateCheckState.Error -> "Gagal cek update"
+                                }
+                                val statusColor = when (updateState) {
+                                    is UpdateCheckState.UpdateAvailable -> AmberBeacon
+                                    is UpdateCheckState.UpToDate -> EmeraldBright
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Text(
+                                    text = statusLine,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = statusColor
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (updateState is UpdateCheckState.UpdateAvailable) {
+                                        onOpenUpdateDetails()
+                                    } else {
+                                        onCheckUpdates()
+                                    }
+                                },
+                                enabled = updateState !is UpdateCheckState.Checking,
+                                modifier = Modifier.testTag("auth_check_update_button")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (updateState is UpdateCheckState.UpdateAvailable) "Lihat Update" else "Cek Update"
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

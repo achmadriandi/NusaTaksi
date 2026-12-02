@@ -166,6 +166,9 @@ class SimulatorViewModel(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
+    private val _initError = MutableStateFlow<String?>(null)
+    val initError: StateFlow<String?> = _initError.asStateFlow()
+
     private var worldSeededFromProfile = false
     private var offerSpawnTimer = 3.5f
     private var offerCountdownAccum = 0f
@@ -175,12 +178,7 @@ class SimulatorViewModel(
     private var cruiseTargetNode: CityNode? = null
 
     init {
-        viewModelScope.launch {
-            val initRes = repository.ensureDriverInitialized(currentUserId, initialDisplayName)
-            if (initRes.isFailure) {
-                _events.tryEmit("Gagal inisialisasi garasi awal: ${initRes.exceptionOrNull()?.localizedMessage}")
-            }
-        }
+        retryInitialization()
 
         viewModelScope.launch {
             profileState.collect { state ->
@@ -199,6 +197,19 @@ class SimulatorViewModel(
         }
 
         startSimulationLoop()
+    }
+
+    fun retryInitialization() {
+        viewModelScope.launch {
+            _initError.value = null
+            val initRes = repository.ensureDriverInitialized(currentUserId, initialDisplayName)
+            if (initRes.isFailure) {
+                val msg = initRes.exceptionOrNull()?.localizedMessage
+                    ?: "Gagal terhubung ke server garasi NusaTaksi."
+                _initError.value = msg
+                _events.tryEmit("Gagal inisialisasi garasi awal: $msg")
+            }
+        }
     }
 
     fun setDrivingActive(active: Boolean) {
