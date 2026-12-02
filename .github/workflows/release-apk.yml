@@ -21,32 +21,36 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 9.3.1
+      - name: Install Gradle 9.3.1
+        run: |
+          curl -sSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          echo "/tmp/gradle-9.3.1/bin" >> $GITHUB_PATH
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
       - name: Restore debug keystore
         run: base64 -d debug.keystore.base64 > debug.keystore
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug
+        run: gradle :app:assembleDebug --no-daemon
 
       - name: Copy APK with clean release name
-        run: cp app/build/outputs/apk/debug/app-debug.apk NusaTaksi-v1.0.${{ github.run_number }}.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk "NusaTaksi-v1.0.${{ github.run_number }}.apk"
 
       - name: Upload APK as Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
           name: NusaTaksi-APK
-          path: NusaTaksi-v1.0.${{ github.run_number }}.apk
+          path: "NusaTaksi-v1.0.${{ github.run_number }}.apk"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: NusaTaksi v1.0.${{ github.run_number }}
+          tag_name: "v1.0.${{ github.run_number }}"
+          name: "NusaTaksi v1.0.${{ github.run_number }}"
           body: |
             Rilis otomatis aplikasi game simulator taksi online Indonesia **NusaTaksi**.
-            Unduh file `.apk` di bagian **Assets** di bawah, lalu instal di perangkat Android Anda.
-          files: NusaTaksi-v1.0.${{ github.run_number }}.apk
+            Unduh file `.apk` pada bagian **Assets** di bawah, lalu instal di perangkat Android Anda.
+          files: "NusaTaksi-v1.0.${{ github.run_number }}.apk"
