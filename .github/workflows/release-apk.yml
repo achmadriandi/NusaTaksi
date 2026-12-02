@@ -1,0 +1,52 @@
+name: Build & Release NusaTaksi APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.3.1
+
+      - name: Restore debug keystore
+        run: base64 -d debug.keystore.base64 > debug.keystore
+
+      - name: Build Debug APK
+        run: gradle :app:assembleDebug
+
+      - name: Copy APK with clean release name
+        run: cp app/build/outputs/apk/debug/app-debug.apk NusaTaksi-v1.0.${{ github.run_number }}.apk
+
+      - name: Upload APK as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NusaTaksi-APK
+          path: NusaTaksi-v1.0.${{ github.run_number }}.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: NusaTaksi v1.0.${{ github.run_number }}
+          body: |
+            Rilis otomatis aplikasi game simulator taksi online Indonesia **NusaTaksi**.
+            Unduh file `.apk` di bagian **Assets** di bawah, lalu instal di perangkat Android Anda.
+          files: NusaTaksi-v1.0.${{ github.run_number }}.apk
