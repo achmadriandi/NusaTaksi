@@ -1,0 +1,269 @@
+{
+  "entities": {
+    "DriverProfile": {
+      "title": "DriverProfile",
+      "description": "Authenticated Indonesian online taxi driver career profile, wallet, active fleet selection, and world state.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the driver."
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Display name of the driver."
+        },
+        "balance": {
+          "type": "integer",
+          "description": "Current Rupiah wallet balance."
+        },
+        "totalEarnings": {
+          "type": "integer",
+          "description": "Cumulative career earnings in Rupiah."
+        },
+        "totalTrips": {
+          "type": "integer",
+          "description": "Total completed passenger trips."
+        },
+        "ratingSum": {
+          "type": "number",
+          "description": "Sum of passenger ratings received."
+        },
+        "ratingCount": {
+          "type": "integer",
+          "description": "Number of ratings received."
+        },
+        "activeVehicleId": {
+          "type": "string",
+          "description": "Currently selected vehicle key.",
+          "enum": ["lcgc_brio", "mpv_avanza", "sedan_civic", "ev_ioniq"]
+        },
+        "fuelLevel": {
+          "type": "integer",
+          "description": "Fuel or battery percentage from 0 to 100."
+        },
+        "gameHour": {
+          "type": "integer",
+          "description": "In-game clock hour (0-23)."
+        },
+        "gameMinute": {
+          "type": "integer",
+          "description": "In-game clock minute (0-59)."
+        },
+        "weatherType": {
+          "type": "string",
+          "description": "Current dynamic weather state.",
+          "enum": ["CERAH", "BERAWAN", "HUJAN_RINGAN", "HUJAN_DERAS", "BADAI"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (clients submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update (clients submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "driverName",
+        "balance",
+        "totalEarnings",
+        "totalTrips",
+        "ratingSum",
+        "ratingCount",
+        "activeVehicleId",
+        "fuelLevel",
+        "gameHour",
+        "gameMinute",
+        "weatherType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FleetVehicle": {
+      "title": "FleetVehicle",
+      "description": "Player-owned or unlockable taxi vehicle with performance upgrade levels and visual customization.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "vehicleKey": {
+          "type": "string",
+          "description": "Model key matching document ID.",
+          "enum": ["lcgc_brio", "mpv_avanza", "sedan_civic", "ev_ioniq"]
+        },
+        "unlocked": {
+          "type": "boolean",
+          "description": "Whether the driver owns this fleet vehicle."
+        },
+        "engineLevel": {
+          "type": "integer",
+          "description": "Engine performance upgrade level (1-5)."
+        },
+        "handlingLevel": {
+          "type": "integer",
+          "description": "Suspension and tire grip upgrade level (1-5)."
+        },
+        "efficiencyLevel": {
+          "type": "integer",
+          "description": "Fuel or battery efficiency upgrade level (1-5)."
+        },
+        "gpsLevel": {
+          "type": "integer",
+          "description": "GPS radar and fare bonus upgrade level (1-5)."
+        },
+        "paintColorHex": {
+          "type": "string",
+          "description": "Hex color of body paint."
+        },
+        "rimStyle": {
+          "type": "string",
+          "description": "Wheel rim style.",
+          "enum": ["STANDAR", "SPORT", "GOLD", "AERO"]
+        },
+        "roofAccessory": {
+          "type": "string",
+          "description": "Roof beacon or accessory.",
+          "enum": ["NONE", "TAXI_LAMP", "LED_BAR", "ROOF_RACK"]
+        },
+        "headlightColor": {
+          "type": "string",
+          "description": "Headlight tint style.",
+          "enum": ["HALOGEN", "LED_WHITE", "XENON_BLUE"]
+        },
+        "plateNumber": {
+          "type": "string",
+          "description": "Custom Indonesian license plate number."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of vehicle record creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last vehicle modification."
+        }
+      },
+      "required": [
+        "userId",
+        "vehicleKey",
+        "unlocked",
+        "engineLevel",
+        "handlingLevel",
+        "efficiencyLevel",
+        "gpsLevel",
+        "paintColorHex",
+        "rimStyle",
+        "roofAccessory",
+        "headlightColor",
+        "plateNumber",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TripRecord": {
+      "title": "TripRecord",
+      "description": "Completed passenger ride record with fare breakdown, weather surge, and rating.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Driver Firebase Auth UID."
+        },
+        "passengerName": {
+          "type": "string",
+          "description": "Name of the passenger."
+        },
+        "pickupName": {
+          "type": "string",
+          "description": "Pickup landmark name."
+        },
+        "dropoffName": {
+          "type": "string",
+          "description": "Destination landmark name."
+        },
+        "vehicleKey": {
+          "type": "string",
+          "description": "Vehicle key used for this trip.",
+          "enum": ["lcgc_brio", "mpv_avanza", "sedan_civic", "ev_ioniq"]
+        },
+        "distanceMeters": {
+          "type": "integer",
+          "description": "Trip distance in meters."
+        },
+        "baseFare": {
+          "type": "integer",
+          "description": "Base fare in Rupiah."
+        },
+        "weatherBonus": {
+          "type": "integer",
+          "description": "Dynamic weather or night surge bonus in Rupiah."
+        },
+        "tipAmount": {
+          "type": "integer",
+          "description": "Passenger tip in Rupiah."
+        },
+        "totalFare": {
+          "type": "integer",
+          "description": "Total payout earned in Rupiah."
+        },
+        "rating": {
+          "type": "number",
+          "description": "Passenger rating from 1.0 to 5.0."
+        },
+        "weatherAtTrip": {
+          "type": "string",
+          "description": "Weather during the trip.",
+          "enum": ["CERAH", "BERAWAN", "HUJAN_RINGAN", "HUJAN_DERAS", "BADAI"]
+        },
+        "timePhase": {
+          "type": "string",
+          "description": "Time-of-day phase during the trip.",
+          "enum": ["PAGI", "SIANG", "SENJA", "MALAM"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when trip completed."
+        }
+      },
+      "required": [
+        "userId",
+        "passengerName",
+        "pickupName",
+        "dropoffName",
+        "vehicleKey",
+        "distanceMeters",
+        "baseFare",
+        "weatherBonus",
+        "tipAmount",
+        "totalFare",
+        "rating",
+        "weatherAtTrip",
+        "timePhase",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/DriverProfile" },
+      "description": "Driver career profile, Rupiah balance, fuel, and simulation world clock/weather state."
+    },
+    "/users/{userId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/FleetVehicle" },
+      "description": "User's fleet vehicles with upgrade levels and visual customization."
+    },
+    "/users/{userId}/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/TripRecord" },
+      "description": "Immutable completed passenger trip history and earnings log."
+    }
+  }
+}

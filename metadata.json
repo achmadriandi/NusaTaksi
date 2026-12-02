@@ -1,0 +1,6 @@
+{
+  "name": "NusaTaksi",
+  "description": "Game simulator mobil taksi online Indonesia dengan navigasi peta real-time, penghasilan penumpang, kustomisasi kendaraan, upgrade armada, cuaca dinamis, dan siklus siang malam.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

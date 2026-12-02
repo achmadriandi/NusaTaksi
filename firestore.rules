@@ -1,0 +1,183 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidVehicleKey(v) {
+      return v in ['lcgc_brio', 'mpv_avanza', 'sedan_civic', 'ev_ioniq'];
+    }
+
+    function isValidWeather(w) {
+      return w in ['CERAH', 'BERAWAN', 'HUJAN_RINGAN', 'HUJAN_DERAS', 'BADAI'];
+    }
+
+    function isValidTimePhase(t) {
+      return t in ['PAGI', 'SIANG', 'SENJA', 'MALAM'];
+    }
+
+    function isValidDriverProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 50 &&
+             data.balance is int && data.balance >= 0 && data.balance <= 1000000000 &&
+             data.totalEarnings is int && data.totalEarnings >= 0 && data.totalEarnings <= 1000000000 &&
+             data.totalTrips is int && data.totalTrips >= 0 && data.totalTrips <= 1000000 &&
+             (data.ratingSum is int || data.ratingSum is float) && data.ratingSum >= 0 &&
+             data.ratingCount is int && data.ratingCount >= 0 && data.ratingCount <= 1000000 &&
+             data.activeVehicleId is string && isValidVehicleKey(data.activeVehicleId) &&
+             data.fuelLevel is int && data.fuelLevel >= 0 && data.fuelLevel <= 100 &&
+             data.gameHour is int && data.gameHour >= 0 && data.gameHour <= 23 &&
+             data.gameMinute is int && data.gameMinute >= 0 && data.gameMinute <= 59 &&
+             data.weatherType is string && isValidWeather(data.weatherType) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFleetVehicle(data, vehicleId) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.vehicleKey is string && isValidVehicleKey(data.vehicleKey) && data.vehicleKey == vehicleId &&
+             data.unlocked is bool &&
+             data.engineLevel is int && data.engineLevel >= 1 && data.engineLevel <= 5 &&
+             data.handlingLevel is int && data.handlingLevel >= 1 && data.handlingLevel <= 5 &&
+             data.efficiencyLevel is int && data.efficiencyLevel >= 1 && data.efficiencyLevel <= 5 &&
+             data.gpsLevel is int && data.gpsLevel >= 1 && data.gpsLevel <= 5 &&
+             data.paintColorHex is string && data.paintColorHex.matches('^#[0-9A-Fa-f]{6}$') &&
+             data.rimStyle is string && data.rimStyle in ['STANDAR', 'SPORT', 'GOLD', 'AERO'] &&
+             data.roofAccessory is string && data.roofAccessory in ['NONE', 'TAXI_LAMP', 'LED_BAR', 'ROOF_RACK'] &&
+             data.headlightColor is string && data.headlightColor in ['HALOGEN', 'LED_WHITE', 'XENON_BLUE'] &&
+             data.plateNumber is string && data.plateNumber.size() >= 2 && data.plateNumber.size() <= 14 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTripRecord(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.passengerName is string && data.passengerName.size() >= 1 && data.passengerName.size() <= 50 &&
+             data.pickupName is string && data.pickupName.size() >= 1 && data.pickupName.size() <= 60 &&
+             data.dropoffName is string && data.dropoffName.size() >= 1 && data.dropoffName.size() <= 60 &&
+             data.vehicleKey is string && isValidVehicleKey(data.vehicleKey) &&
+             data.distanceMeters is int && data.distanceMeters >= 0 && data.distanceMeters <= 100000 &&
+             data.baseFare is int && data.baseFare >= 0 && data.baseFare <= 10000000 &&
+             data.weatherBonus is int && data.weatherBonus >= 0 && data.weatherBonus <= 10000000 &&
+             data.tipAmount is int && data.tipAmount >= 0 && data.tipAmount <= 10000000 &&
+             data.totalFare is int && data.totalFare >= 0 && data.totalFare <= 30000000 &&
+             (data.rating is int || data.rating is float) && data.rating >= 1.0 && data.rating <= 5.0 &&
+             data.weatherAtTrip is string && isValidWeather(data.weatherAtTrip) &&
+             data.timePhase is string && isValidTimePhase(data.timePhase) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'driverName', 'balance', 'totalEarnings', 'totalTrips',
+                         'ratingSum', 'ratingCount', 'activeVehicleId', 'fuelLevel',
+                         'gameHour', 'gameMinute', 'weatherType', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'driverName', 'balance', 'totalEarnings', 'totalTrips',
+                         'ratingSum', 'ratingCount', 'activeVehicleId', 'fuelLevel',
+                         'gameHour', 'gameMinute', 'weatherType', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDriverProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidDriverProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'driverName', 'balance', 'totalEarnings', 'totalTrips',
+                         'ratingSum', 'ratingCount', 'activeVehicleId', 'fuelLevel',
+                         'gameHour', 'gameMinute', 'weatherType', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+
+      match /vehicles/{vehicleId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(vehicleId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(vehicleId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'vehicleKey', 'unlocked', 'engineLevel', 'handlingLevel',
+                           'efficiencyLevel', 'gpsLevel', 'paintColorHex', 'rimStyle',
+                           'roofAccessory', 'headlightColor', 'plateNumber', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'vehicleKey', 'unlocked', 'engineLevel', 'handlingLevel',
+                           'efficiencyLevel', 'gpsLevel', 'paintColorHex', 'rimStyle',
+                           'roofAccessory', 'headlightColor', 'plateNumber', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidFleetVehicle(incoming(), vehicleId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(vehicleId) &&
+                         request.auth.uid == userId &&
+                         isValidFleetVehicle(incoming(), vehicleId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().vehicleKey == existing().vehicleKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'unlocked', 'engineLevel', 'handlingLevel', 'efficiencyLevel', 'gpsLevel',
+                           'paintColorHex', 'rimStyle', 'roofAccessory', 'headlightColor',
+                           'plateNumber', 'updatedAt'
+                         ]);
+
+        allow delete: if false;
+      }
+
+      match /trips/{tripId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(tripId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(tripId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'passengerName', 'pickupName', 'dropoffName', 'vehicleKey',
+                           'distanceMeters', 'baseFare', 'weatherBonus', 'tipAmount', 'totalFare',
+                           'rating', 'weatherAtTrip', 'timePhase', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'passengerName', 'pickupName', 'dropoffName', 'vehicleKey',
+                           'distanceMeters', 'baseFare', 'weatherBonus', 'tipAmount', 'totalFare',
+                           'rating', 'weatherAtTrip', 'timePhase', 'createdAt'
+                         ]) &&
+                         isValidTripRecord(incoming());
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(tripId) && request.auth.uid == userId;
+      }
+    }
+  }
+}
